@@ -1,0 +1,58 @@
+# Builds the Windows plugin (win.xpl) the way tools/install.sh does:
+#   cargo +stable-x86_64-pc-windows-gnu build --release --features js
+# and offers it as a download on the run's page, so the plugin can be tried
+# without a Rust and MinGW setup on the PC that has X-Plane.
+#
+# Only the plugin is built. The companion app, the cockpit screens and the
+# rest of the aircraft come from the release already installed: copy the
+# downloaded win.xpl over <aircraft>/plugins/fbw_a380_systems/64/win.xpl
+# (keep a copy of the original) with X-Plane closed.
+name: Build win.xpl
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [toliss-hardware-compat]
+
+jobs:
+  win-xpl:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # The gnu toolchain needs MinGW-w64's gcc and g++ for FlyByWire's C++
+      # computers (build.rs) and for QuickJS.
+      - name: MinGW-w64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Put MinGW-w64 on PATH
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "${{ steps.msys2.outputs.msys2-location }}\mingw64\bin"
+
+      - name: Rust (stable, gnu)
+        shell: pwsh
+        run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+
+      - name: Build the plugin
+        shell: pwsh
+        run: cargo +stable-x86_64-pc-windows-gnu build --release --features js --lib
+
+      - name: Collect win.xpl
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target\release\fbw_a380_systems.dll out\win.xpl
+          Get-Item out\win.xpl | Format-List Name, Length
+          Get-FileHash out\win.xpl -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win.xpl
+          path: out/win.xpl
+          if-no-files-found: error
