@@ -551,7 +551,7 @@ fn panel_backed_up(event: Event) -> bool {
     BACKUP[panel].load(Ordering::Relaxed)
 }
 
-fn send_from_panel(event: Event) {
+pub(crate) fn send_from_panel(event: Event) {
     if panel_backed_up(event) {
         crate::diag::event("fcu-backup", &format!("{event:?} ignored: its control panel is backed up on the MFD"));
     } else {
@@ -571,7 +571,44 @@ pub fn take() -> EventInputs {
     if let Some(turns) = turns {
         apply_accelerated_turns(&mut inputs, turns);
     }
+    let panel = PANEL_TURNS.lock().map(|mut t| std::mem::take(&mut *t)).unwrap_or_default();
+    add_panel_turns(&mut inputs, panel);
     inputs
+}
+
+/// Detents turned on the SPD, HDG, ALT and V/S knobs by cockpit hardware
+/// that reports a new window value rather than one detent at a time
+/// (`toliss_compat.rs`). Added to the tick's inputs by [`take`].
+static PANEL_TURNS: Mutex<[i32; 4]> = Mutex::new([0; 4]);
+
+/// The most detents [`turn_from_panel`] passes to the FCU in one tick.
+const MAX_PANEL_TURNS: i32 = 100;
+
+/// Turn an FCU knob (0 SPD, 1 HDG, 2 ALT, 3 V/S) by `detents`, as the
+/// cockpit's own panel would: nothing happens while the AFS control panel is
+/// backed up on the MFD.
+pub(crate) fn turn_from_panel(knob: usize, detents: i32) {
+    if detents == 0 {
+        return;
+    }
+    if panel_backed_up(Event::FcuSpdInc) {
+        crate::diag::event("fcu-backup", &format!("knob {knob} turn of {detents} ignored: its control panel is backed up on the MFD"));
+        return;
+    }
+    if let Ok(mut turns) = PANEL_TURNS.lock() {
+        if let Some(slot) = turns.get_mut(knob) {
+            *slot = (*slot + detents).clamp(-MAX_PANEL_TURNS, MAX_PANEL_TURNS);
+        }
+    }
+}
+
+fn add_panel_turns(inputs: &mut EventInputs, turns: [i32; 4]) {
+    let afs = &mut inputs.afs;
+    for (n, slot) in turns.into_iter().zip([&mut afs.spd_knob.turns, &mut afs.hdg_trk_knob.turns, &mut afs.alt_knob.turns, &mut afs.vs_fpa_knob.turns]) {
+        if n != 0 {
+            *slot = (i32::from(*slot) + n).clamp(-MAX_PANEL_TURNS, MAX_PANEL_TURNS) as i8;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,6 +1115,18 @@ mod priority_takeover_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_turns_add_to_the_ticks_knob_inputs_and_stay_in_range() {
+        let mut inputs = EventInputs::default();
+        inputs.apply(Event::FcuHdgInc);
+        add_panel_turns(&mut inputs, [5, 2, 0, -300]);
+        assert_eq!(inputs.afs.spd_knob.turns, 5);
+        assert_eq!(inputs.afs.hdg_trk_knob.turns, 3, "added to this tick's own detent");
+        assert_eq!(inputs.afs.alt_knob.turns, 0);
+        assert_eq!(inputs.afs.vs_fpa_knob.turns, -100, "clamped to what one tick may carry");
+    }
+
 
     #[test]
     fn a_backed_up_panel_ignores_only_its_own_controls() {

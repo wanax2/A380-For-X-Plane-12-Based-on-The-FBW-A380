@@ -300,6 +300,7 @@ mod wxr;
 // separate `coui://` handler (`app/src/scheme.rs`, built without `js`) can
 // apply the same patches to FlyByWire's compiled JS.
 pub mod source_patch;
+mod toliss_compat; // The ToLiss FCU/EFIS datarefs and commands, for cockpit hardware (miniCOCKPIT, WINWING).
 mod xplane_mirror; // FBW's own state onto X-Plane's standard datarefs, for third-party add-ons.
 
 use xp::{DataRef, Xplm};
@@ -1506,6 +1507,7 @@ struct Plugin {
     parked_roll: parked_roll::ParkedRoll,
     start_check: start_check::StartCheck,
     cowl_doors: cowl_doors::CowlDoors,
+    toliss_compat: toliss_compat::TolissCompat,
     seat_belt_signs: seat_belt_signs::SeatBeltSigns,
     overhead_switches: overhead_switches::OverheadSwitches,
     hud: hud::Hud,
@@ -2011,6 +2013,7 @@ impl Plugin {
         let walkaround = walkaround::Walkaround::new(&mut vars, xplm, &persistence.state.walkaround_installed);
         let parked_roll = parked_roll::ParkedRoll::new(&mut vars, xplm);
         let cowl_doors = cowl_doors::CowlDoors::new(&mut vars, xplm);
+        let toliss_compat = toliss_compat::TolissCompat::new(xplm);
         let seat_belt_signs = seat_belt_signs::SeatBeltSigns::new(&mut vars, xplm);
         let overhead_switches = overhead_switches::OverheadSwitches::new(&mut vars);
         let hud = hud::Hud::new(&mut vars, xplm);
@@ -2192,6 +2195,7 @@ impl Plugin {
             parked_roll,
             start_check: start_check::StartCheck::default(),
             cowl_doors,
+            toliss_compat,
             seat_belt_signs,
             overhead_switches,
             hud,
@@ -3081,7 +3085,9 @@ impl Plugin {
         wxr::tick(&self.vars, xplm, self.time);
         cockpit_tweaks::tick(xplm);
         crate::perf::lap("tick-after-systems: xplane_mirror");
+        self.toliss_compat.before_mirror(&mut self.vars, xplm, delta);
         xplane_mirror::update(&mut self.vars, xplm); // [slot tick-after-systems: xplane_mirror]
+        self.toliss_compat.update(&mut self.vars, xplm, delta);
         self.vars.publish();
         self.msfs_derived(xplm);
         crate::perf::lap("tick-after-systems: live_log");

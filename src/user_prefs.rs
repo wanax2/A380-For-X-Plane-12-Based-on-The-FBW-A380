@@ -2,6 +2,9 @@
 //! `app_settings.rs` documents): `failureSeverity`, `baroLink` and
 //! `encoderAccel`. Read here, not through `app_settings`, and cached by the
 //! file's modified time.
+//!
+//! Two more, `tolissHardwareCompat` and `miniCockpitName`, have no EFB
+//! switch: they are on unless the file says otherwise (`toliss_compat.rs`).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -49,6 +52,12 @@ pub struct Prefs {
     pub failure_severity: FailureSeverity,
     pub baro_link: BaroLink,
     pub encoder_accel: bool,
+    /// The ToLiss FCU/EFIS datarefs and commands for cockpit hardware
+    /// (`toliss_compat.rs`). Read once, when the aircraft loads.
+    pub toliss_compat: bool,
+    /// Show X-Plane's aircraft name the way miniCOCKPIT's plugin needs it
+    /// to pick its ToLiss profile (`toliss_compat.rs`).
+    pub minicockpit_name: bool,
 }
 
 impl Default for Prefs {
@@ -58,7 +67,7 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    const DEFAULT: Self = Self { failure_severity: FailureSeverity::All, baro_link: BaroLink::Independent, encoder_accel: false };
+    const DEFAULT: Self = Self { failure_severity: FailureSeverity::All, baro_link: BaroLink::Independent, encoder_accel: false, toliss_compat: true, minicockpit_name: true };
 }
 
 fn as_bool(value: &Value) -> Option<bool> {
@@ -81,6 +90,8 @@ pub fn parse(text: &str) -> Prefs {
         failure_severity: map.get("failureSeverity").and_then(Value::as_str).and_then(FailureSeverity::parse).unwrap_or(defaults.failure_severity),
         baro_link: map.get("baroLink").and_then(Value::as_str).and_then(BaroLink::parse).unwrap_or(defaults.baro_link),
         encoder_accel: map.get("encoderAccel").and_then(as_bool).unwrap_or(defaults.encoder_accel),
+        toliss_compat: map.get("tolissHardwareCompat").and_then(as_bool).unwrap_or(defaults.toliss_compat),
+        minicockpit_name: map.get("miniCockpitName").and_then(as_bool).unwrap_or(defaults.minicockpit_name),
     }
 }
 
@@ -132,5 +143,14 @@ mod tests {
         assert_eq!(p.baro_link, BaroLink::LeftRight);
         assert!(p.encoder_accel);
         assert!(!parse(r#"{"encoderAccel": false}"#).encoder_accel);
+    }
+
+    #[test]
+    fn toliss_hardware_compat_is_on_unless_turned_off() {
+        assert!(parse("{}").toliss_compat);
+        assert!(!parse(r#"{"tolissHardwareCompat": false}"#).toliss_compat);
+        assert!(parse(r#"{"tolissHardwareCompat": "on"}"#).toliss_compat);
+        assert!(parse("{}").minicockpit_name);
+        assert!(!parse(r#"{"miniCockpitName": false}"#).minicockpit_name);
     }
 }
