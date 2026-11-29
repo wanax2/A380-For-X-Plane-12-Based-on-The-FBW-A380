@@ -19,6 +19,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
+      # Some of FlyByWire's files have paths longer than Windows' 260
+      # characters once they sit under the runner's work folder.
+      - name: Allow long paths in git
+        shell: pwsh
+        run: git config --system core.longpaths true
+
       - uses: actions/checkout@v4
 
       # The gnu toolchain needs MinGW-w64's gcc and g++ for FlyByWire's C++
