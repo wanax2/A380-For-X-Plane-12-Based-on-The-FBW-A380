@@ -30,6 +30,8 @@
 //!   `airspeed_is_mach`. `xplane_mirror.rs` writes those datarefs from the
 //!   FCU every tick, so a value found there that it did not write is the
 //!   hardware's, and becomes knob detents (an absolute set for altitude).
+//!   The EFIS baro knobs work the same way through X-Plane's two altimeter
+//!   settings, which `lib.rs` writes from the FCU ([`TolissCompat::before_baro`]).
 //!
 //! Slow knob turns that arrive as `sim/autopilot/airspeed_up` and its family
 //! need nothing here: `afs_events.rs` already takes those commands.
@@ -37,13 +39,15 @@
 //! ## Being recognised by miniCOCKPIT
 //!
 //! miniCOCKPIT's plugin picks its profile from X-Plane's aircraft name
-//! (`sim/aircraft/view/acf_ui_name`), and only knows a fixed list. With
-//! `miniCockpitName` on, [`AircraftName`] puts the one it has for the ToLiss
-//! A340-600 in front of this aircraft's name while it is loaded, which
-//! selects the profile with an ALT pushbutton in place of EXPED. The .acf
-//! file is not changed. If X-Plane refuses the write (the log says so), the
-//! same thing can be done by hand: start the `P acf/_name` line of the .acf
-//! with `ToLiss Airbus A340-642`.
+//! (`sim/aircraft/view/acf_ui_name`), and only knows a fixed list. For it to
+//! drive this aircraft the name has to start with the one it has for the
+//! ToLiss A340-600, `ToLiss Airbus A340-642`, which selects the profile with
+//! an ALT pushbutton in place of EXPED. X-Plane does not let a plugin change
+//! that name while the aircraft is loaded (tried on X-Plane 12: the write is
+//! ignored), so it has to be in the .acf: `tools/minicockpit_name.ps1` puts
+//! the prefix on the `P acf/_name` line and takes it off again. With
+//! `miniCockpitName` on, [`AircraftName`] says so in the log when the name
+//! is not the one miniCOCKPIT needs.
 //!
 //! ## Differences from a ToLiss aircraft
 //!
@@ -65,18 +69,14 @@
 //! - The overhead panel is not mapped. The `AirbusFBW/...` datarefs
 //!   miniCOCKPIT's plugin reads for its miniOVHD exist ([`PLACEHOLDERS`]) so
 //!   that its lookups succeed, but they are not connected to anything.
-//! - The EFIS baro knobs work through X-Plane's own barometer commands; a
-//!   baro value written straight to X-Plane's dataref is not picked up here.
 //!
 //! ## Turning it off
 //!
 //! Other add-ons also recognise a ToLiss aircraft by these datarefs. If one
 //! of them misbehaves, set `"tolissHardwareCompat": false` in the aircraft's
 //! settings file (`user_prefs.rs`) and reload the aircraft: nothing here is
-//! registered then. `"miniCockpitName": false` leaves the aircraft's name
-//! alone and keeps the rest.
-
-use std::ffi::{c_int, c_void};
+//! registered then. `"miniCockpitName": false` only stops the log line
+//! about the aircraft's name.
 
 use systems::simulation::{SimulatorReaderWriter, VariableRegistry};
 
@@ -102,6 +102,9 @@ const WRITE_HOLDOFF_S: f64 = 0.4;
 /// catches up with it.
 const DIAL_HOLD_S: f64 = 0.6;
 
+/// Hectopascals in an inch of mercury.
+const HPA_PER_INHG: f64 = 33.8639;
+
 /// The most detents one write may turn a selector.
 const MAX_DETENTS: i32 = 12;
 
@@ -109,8 +112,8 @@ const MAX_DETENTS: i32 = 12;
 /// (compared without case) to load its ToLiss A340-600 profile.
 const MINICOCKPIT_NAME: &str = "ToLiss Airbus A340-642";
 
-/// How often the aircraft's name is checked.
-const NAME_CHECK_S: f64 = 2.;
+/// How long after loading the aircraft's name is checked.
+const NAME_CHECK_S: f64 = 5.;
 
 /// `AirbusFBW/...` datarefs miniCOCKPIT's plugin reads or writes for its
 /// overhead panel. They hold what is written and are connected to nothing:
@@ -234,6 +237,18 @@ fn vertical_detents(shown: f64, written: f64) -> Option<i32> {
     (change.abs() <= 6000.).then(|| (change / 100.).round() as i32)
 }
 
+/// Baro knob detents for an altimeter setting (inHg) hardware wrote over the
+/// one shown: 0.01 inHg, or 1 hPa when the panel is set to hPa. `None` when
+/// the change is too large to be a knob.
+fn baro_detents(shown_inhg: f64, written_inhg: f64, panel_in_inhg: bool) -> Option<i32> {
+    let change = written_inhg - shown_inhg;
+    if !change.is_finite() || change.abs() > 3. {
+        return None;
+    }
+    let detents = if panel_in_inhg { change / 0.01 } else { change * HPA_PER_INHG };
+    Some((detents.round() as i32).clamp(-100, 100))
+}
+
 /// An altitude hardware wrote, if it is one the FCU can take.
 fn altitude_target(written: f64) -> Option<f64> {
     (written.is_finite() && (0. ..=50_000.).contains(&written)).then(|| written.round())
@@ -244,8 +259,7 @@ fn name_recognised(name: &str) -> bool {
     name.len() >= MINICOCKPIT_NAME.len() && name.as_bytes()[..MINICOCKPIT_NAME.len()].eq_ignore_ascii_case(MINICOCKPIT_NAME.as_bytes())
 }
 
-/// The name shown while the aircraft is loaded: miniCOCKPIT's prefix, then
-/// the aircraft's own name.
+/// The name miniCOCKPIT recognises: its prefix, then the aircraft's own name.
 fn recognised_name(own: &str) -> String {
     if own.is_empty() {
         MINICOCKPIT_NAME.to_owned()
@@ -412,7 +426,7 @@ impl Dials {
     }
 }
 
-/// X-Plane's name for the loaded aircraft, kept starting the way
+/// X-Plane's name for the loaded aircraft, checked once against what
 /// miniCOCKPIT's plugin looks for. See the module doc.
 struct AircraftName {
     dataref: Option<DataRef>,
@@ -422,45 +436,29 @@ struct AircraftName {
 
 impl AircraftName {
     fn new(xplm: &Xplm) -> Self {
-        Self { dataref: xplm.find("sim/aircraft/view/acf_ui_name"), until_check: 0., reported: false }
+        Self { dataref: xplm.find("sim/aircraft/view/acf_ui_name"), until_check: NAME_CHECK_S, reported: false }
     }
 
     fn update(&mut self, xplm: &Xplm, delta: f64) {
+        if self.reported {
+            return;
+        }
         self.until_check -= delta.max(0.);
         if self.until_check > 0. {
             return;
         }
-        self.until_check = NAME_CHECK_S;
+        self.reported = true;
         let Some(d) = self.dataref else { return };
         let name = xplm.get_text(d, 260);
         if name_recognised(&name) {
-            return;
-        }
-        let wanted = recognised_name(&name);
-        set_text(d, &wanted);
-        let now = xplm.get_text(d, 260);
-        if !self.reported {
-            self.reported = true;
-            if name_recognised(&now) {
-                crate::log(&format!("toliss compat: aircraft name shown as \"{now}\" so miniCOCKPIT loads its ToLiss A340 profile (miniCockpitName)"));
-            } else {
-                crate::log(&format!(
-                    "toliss compat: X-Plane kept the aircraft name \"{now}\"; miniCOCKPIT will not recognise the aircraft until the .acf's name starts with \"{MINICOCKPIT_NAME}\""
-                ));
-            }
+            crate::log(&format!("toliss compat: aircraft name \"{name}\": miniCOCKPIT will load its ToLiss A340 profile"));
+        } else {
+            crate::log(&format!(
+                "toliss compat: aircraft name \"{name}\": miniCOCKPIT will not recognise the aircraft until the .acf's name is \"{}\" (tools/minicockpit_name.ps1)",
+                recognised_name(&name)
+            ));
         }
     }
-}
-
-/// Write a string dataref, with its terminating zero.
-fn set_text(dataref: DataRef, text: &str) {
-    type SetDatabFn = unsafe extern "C" fn(DataRef, *mut c_void, c_int, c_int);
-    let Some(f) = Xplm::xplm_symbol("XPLMSetDatab") else { return };
-    let f = unsafe { std::mem::transmute::<*mut c_void, SetDatabFn>(f) };
-    let mut bytes = text.as_bytes().to_vec();
-    bytes.truncate(255);
-    bytes.push(0);
-    unsafe { f(dataref, bytes.as_mut_ptr() as *mut c_void, 0, bytes.len() as c_int) }
 }
 
 /// One side's EFIS control panel.
@@ -508,6 +506,8 @@ struct Inner {
     efis: [Efis; 2],
     commands: Vec<(Command, Event)>,
     dials: Dials,
+    /// X-Plane's captain and first officer altimeter settings.
+    baro: [Dial; 2],
     name: Option<AircraftName>,
 }
 
@@ -539,6 +539,33 @@ impl TolissCompat {
             inner.commands.len()
         ));
         Self { inner: Some(inner) }
+    }
+
+    /// Once a tick, before `afs_events::take` and before `lib.rs` writes the
+    /// FCU's baro settings into X-Plane's altimeters: an altimeter setting
+    /// found there that the plugin did not write is the hardware's baro knob.
+    pub fn before_baro(&mut self, vars: &mut Vars, xplm: &Xplm) {
+        let Some(inner) = &mut self.inner else { return };
+        for (i, (dial, side)) in inner.baro.iter_mut().zip(["L", "R"]).enumerate() {
+            let Some((shown, now)) = dial.written(xplm) else { continue };
+            let in_inhg = v(vars, format!("A32NX_FCU_EFIS_{side}_BARO_IS_INHG")) != 0.;
+            if let Some(detents) = baro_detents(shown, now, in_inhg) {
+                if detents != 0 {
+                    crate::diag::event("toliss-compat", &format!("altimeter setting {side} written {now:.2}: {detents} baro detent(s)"));
+                    afs_events::send_from_panel(Event::FcuEfisBaroTurn(i, detents as i8));
+                }
+                dial.hold(now);
+            }
+        }
+    }
+
+    /// Right after `lib.rs` has written the FCU's baro settings.
+    pub fn after_baro(&mut self, xplm: &Xplm, delta: f64) {
+        if let Some(inner) = &mut self.inner {
+            for dial in &mut inner.baro {
+                dial.settle(xplm, delta);
+            }
+        }
     }
 
     /// Once a tick, after the systems tick and just before
@@ -668,6 +695,7 @@ impl Inner {
             efis,
             commands,
             dials: Dials::new(xplm),
+            baro: ["pilot", "copilot"].map(|who| Dial::new(xplm, &format!("sim/cockpit2/gauges/actuators/barometer_setting_in_hg_{who}"))),
             name: minicockpit_name.then(|| AircraftName::new(xplm)),
             _published: p,
         }
@@ -919,6 +947,17 @@ mod tests {
         assert_eq!(altitude_target(4_999.6), Some(5_000.));
         assert_eq!(altitude_target(-200.), None);
         assert_eq!(altitude_target(f64::NAN), None);
+    }
+
+    #[test]
+    fn an_altimeter_setting_written_over_the_window_is_baro_detents() {
+        assert_eq!(baro_detents(29.92, 29.93, true), Some(1));
+        assert_eq!(baro_detents(29.92, 29.82, true), Some(-10));
+        // One hectopascal is 0.02953 inHg.
+        assert_eq!(baro_detents(29.92, 29.92 + 1. / HPA_PER_INHG, false), Some(1));
+        assert_eq!(baro_detents(29.92, 29.92 - 5. / HPA_PER_INHG, false), Some(-5));
+        assert_eq!(baro_detents(29.92, 29.92, true), Some(0));
+        assert_eq!(baro_detents(29.92, 0., true), None, "not a knob turn");
     }
 
     #[test]

@@ -2549,6 +2549,7 @@ impl Plugin {
         self.efis_buttons.update(xplm);
         self.surv_panel.update(&mut self.vars, xplm);
         self.ground_service_panel.update(&mut self.vars);
+        self.toliss_compat.before_baro(&mut self.vars, xplm);
         let events = afs_events::take();
         // Sidestick priority takeover pushbuttons: a held state (see
         // afs_events::PriorityTakeoverCommands), written straight into the
@@ -2580,6 +2581,7 @@ impl Plugin {
                 xplm.set_i(d, prim::bit_or(bus.efis_discrete_word_2, 11, true) as i32);
             }
         }
+        self.toliss_compat.after_baro(xplm, delta);
         let eec = self.engine_commands.update(
             &mut self.vars,
             xplm,

@@ -19,12 +19,9 @@ A free, unofficial port of the [FlyByWire A380X](https://github.com/flybywiresim
 
 The FCU and EFIS control panels also answer to the ToLiss datarefs and commands (`AirbusFBW/...`, `toliss_airbus/...`), so hardware with a ToLiss profile can drive this aircraft: miniCOCKPIT's miniFCU and miniEFIS, and WINWING's FCU and EFIS through the WINCTRL plugin. What is mapped, and how the A380's panel differs from an A320's, is at the top of [src/toliss_compat.rs](src/toliss_compat.rs).
 
-miniCOCKPIT's plugin picks its profile from the aircraft's name, so while the aircraft is loaded X-Plane shows its name starting with `ToLiss Airbus A340-642`. The .acf file is not changed. The overhead panel (miniOVHD) is not mapped.
+miniCOCKPIT's plugin picks its profile from the aircraft's name and only knows a fixed list, so for a miniFCU or miniEFIS the aircraft's name has to start with `ToLiss Airbus A340-642`. With X-Plane closed, [tools/minicockpit_name.ps1](tools/minicockpit_name.ps1) changes that one line of the installed .acf (and `-Remove` changes it back); run it again after the installer updates the aircraft. X-Plane's menus then show the aircraft under that name. The overhead panel (miniOVHD) is not mapped.
 
-Two switches in the aircraft's settings file, read when the aircraft loads:
-
-- `"miniCockpitName": false` leaves the aircraft's name alone (miniCOCKPIT then does not recognise it).
-- `"tolissHardwareCompat": false` turns the whole interface off, for when another add-on mistakes the aircraft for a ToLiss one.
+`"tolissHardwareCompat": false` in the aircraft's settings file turns the whole interface off, for when another add-on mistakes the aircraft for a ToLiss one.
 
 ## Bugs
 
