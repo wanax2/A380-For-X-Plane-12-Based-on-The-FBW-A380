@@ -67,8 +67,9 @@
 //! - Panel and display brightness are reported full, and `AnnunMode` is
 //!   always 1 (BRT): the annunciator light test does not reach the hardware.
 //! - The overhead panel is not mapped. The `AirbusFBW/...` datarefs
-//!   miniCOCKPIT's plugin reads for its miniOVHD exist ([`PLACEHOLDERS`]) so
-//!   that its lookups succeed, but they are not connected to anything.
+//!   and commands miniCOCKPIT's plugin uses for its miniOVHD exist
+//!   ([`PLACEHOLDERS`], [`PLACEHOLDER_COMMANDS`]) so that its lookups
+//!   succeed, but they are not connected to anything.
 //!
 //! ## Turning it off
 //!
@@ -142,6 +143,62 @@ const PLACEHOLDERS: [(&str, usize); 16] = [
 /// hold: they read as empty and ignore writes.
 const PLACEHOLDER_ARRAYS: [&str; 4] =
     ["AirbusFBW/ADIRUSwitchArray", "AirbusFBW/OHPLightSwitches", "AirbusFBW/FuelAutoPumpOHPArray", "AirbusFBW/FuelOHPArray"];
+
+/// Commands miniCOCKPIT's plugin looks up for a ToLiss aircraft and this
+/// aircraft has no counterpart wired for: the glareshield chrono buttons and
+/// the overhead panel. They exist so that the plugin never holds an empty
+/// command handle (firing one takes X-Plane down), and do nothing.
+const PLACEHOLDER_COMMANDS: [&str; 49] = [
+    "AirbusFBW/CaptChronoButton",
+    "AirbusFBW/CoChronoButton",
+    "AirbusFBW/TOConfigPress",
+    "AirbusFBW/purser/aft",
+    "AirbusFBW/purser/all",
+    "AirbusFBW/purser/fwd",
+    "toliss_airbus/antiicecommands/ENG1Toggle",
+    "toliss_airbus/antiicecommands/ENG2Toggle",
+    "toliss_airbus/antiicecommands/ENG3Toggle",
+    "toliss_airbus/antiicecommands/ENG4Toggle",
+    "toliss_airbus/antiicecommands/WingToggle",
+    "toliss_airbus/apucommands/BleedToggle",
+    "toliss_airbus/apucommands/MasterToggle",
+    "toliss_airbus/apucommands/StarterToggle",
+    "toliss_airbus/eleccommands/Bat1Toggle",
+    "toliss_airbus/eleccommands/Bat2Toggle",
+    "toliss_airbus/eleccommands/ExtPowAOff",
+    "toliss_airbus/eleccommands/ExtPowAOn",
+    "toliss_airbus/eleccommands/ExtPowBOff",
+    "toliss_airbus/eleccommands/ExtPowBOn",
+    "toliss_airbus/eleccommands/ExtPowToggle",
+    "toliss_airbus/fuelcommands/PumpLCenterOff",
+    "toliss_airbus/fuelcommands/PumpLCenterOn",
+    "toliss_airbus/fuelcommands/PumpLWing1Off",
+    "toliss_airbus/fuelcommands/PumpLWing1On",
+    "toliss_airbus/fuelcommands/PumpLWing2Off",
+    "toliss_airbus/fuelcommands/PumpLWing2On",
+    "toliss_airbus/fuelcommands/PumpRCenterOff",
+    "toliss_airbus/fuelcommands/PumpRCenterOn",
+    "toliss_airbus/fuelcommands/PumpRWing1Off",
+    "toliss_airbus/fuelcommands/PumpRWing1On",
+    "toliss_airbus/fuelcommands/PumpRWing2Off",
+    "toliss_airbus/fuelcommands/PumpRWing2On",
+    "toliss_airbus/gpwscommands/Flap3Toggle",
+    "toliss_airbus/lightcommands/BeaconToggle",
+    "toliss_airbus/lightcommands/DomeLightDown",
+    "toliss_airbus/lightcommands/DomeLightUp",
+    "toliss_airbus/lightcommands/FSBSignToggle",
+    "toliss_airbus/lightcommands/LLandLightDown",
+    "toliss_airbus/lightcommands/LLandLightUp",
+    "toliss_airbus/lightcommands/NavLightDown",
+    "toliss_airbus/lightcommands/NavLightUp",
+    "toliss_airbus/lightcommands/NoseLightDown",
+    "toliss_airbus/lightcommands/NoseLightUp",
+    "toliss_airbus/lightcommands/RLandLightDown",
+    "toliss_airbus/lightcommands/RLandLightUp",
+    "toliss_airbus/lightcommands/StrobeLightDown",
+    "toliss_airbus/lightcommands/StrobeLightUp",
+    "toliss_airbus/lightcommands/TurnoffLightToggle",
+];
 
 /// The speed and heading windows' managed dot. This FCU has no heading dot
 /// of its own, and its speed dot is only lit by the flight guidance, so a
@@ -632,9 +689,7 @@ impl Inner {
                 }
             }
         }
-        // The chrono buttons are on the glareshield, not the FCU: taken so
-        // that hardware's lookup succeeds, and left without effect.
-        for name in ["AirbusFBW/CaptChronoButton", "AirbusFBW/CoChronoButton"] {
+        for name in PLACEHOLDER_COMMANDS {
             p.command(name, "ToLiss-compatible: not connected on this aircraft");
         }
 
